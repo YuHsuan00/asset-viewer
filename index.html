@@ -1326,12 +1326,19 @@ function renderAssetQuantityChart(a) {
   const pts = [...snaps.map(p => ({t:p.t, q:p.qty})), {t:now,q:currentQty}];
   const W=340,H=176,L=56,R=12,T=14,B=30;
   const first=pts[0].t, duration=Math.max(now-first,86400000);
-  const ymax=Math.max(1,...pts.map(p=>p.q))*1.08;
+  // 自動縮放 Y 軸：使用實際持有量範圍，不強制從 0 開始。
+  // BTC 等小數持倉因此不會被壓在底部；固定持倉也有合理的上下留白。
+  const quantities = pts.map(p=>p.q);
+  const qMin = Math.min(...quantities), qMax = Math.max(...quantities);
+  const span = qMax-qMin;
+  const padding = span > 0 ? span*0.18 : Math.max(Math.abs(qMax)*0.08, 0.00000001);
+  const ymin = Math.max(0, qMin-padding);
+  const ymax = qMax+padding;
   const x=t=>L+(t-first)/duration*(W-L-R);
-  const y=q=>T+(1-q/ymax)*(H-T-B);
+  const y=q=>T+(ymax-q)/(ymax-ymin)*(H-T-B);
   const day=t=>{const d=new Date(t);return `${d.getMonth()+1}/${d.getDate()}`;};
   let html="";
-  for (const v of [0,ymax/2,ymax]) {
+  for (const v of [ymin,(ymin+ymax)/2,ymax]) {
     html+=`<line x1="${L}" y1="${y(v)}" x2="${W-R}" y2="${y(v)}" stroke="#353942" stroke-width="0.7"/>`;
     html+=`<text x="${L-5}" y="${y(v)+3}" text-anchor="end" fill="#9299a5" font-size="10">${netWorthHidden?'•••':fmt(v)}</text>`;
   }
@@ -2212,11 +2219,6 @@ function openAdjust(id) {
         </div>
       </div>
       <button class="primary-btn" id="saveBtn" style="background:${a.color};color:#fff">儲存變更</button>
-      <div style="margin-top:22px;padding-top:16px;border-top:1px solid #353942">
-        <div style="font-size:14px;font-weight:700;margin-bottom:10px">歷史持有數量</div>
-        <svg id="assetQtySvg" viewBox="0 0 340 176" preserveAspectRatio="none" style="width:100%;display:block"></svg>
-        <div class="note-sm" id="assetQtyNote" style="margin-top:8px"></div>
-      </div>
     </div>
 
     <div id="paneTransfer" style="display:none">
@@ -2238,6 +2240,11 @@ function openAdjust(id) {
     </div>
 
     <div id="paneHistory" style="display:none">
+      <div style="margin-bottom:18px">
+        <div style="font-size:14px;font-weight:700;margin-bottom:10px">歷史持有數量</div>
+        <svg id="assetQtySvg" viewBox="0 0 340 176" preserveAspectRatio="none" style="width:100%;display:block"></svg>
+        <div class="note-sm" id="assetQtyNote" style="margin-top:8px"></div>
+      </div>
       <div style="position:relative">
         <svg id="assetHistSvg" viewBox="0 0 340 190" preserveAspectRatio="none" style="width:100%;display:block"></svg>
         <div class="chart-tooltip" id="assetHistTooltip" style="display:none"></div>
@@ -2277,9 +2284,9 @@ function openAdjust(id) {
     });
   }
   segQuick.onclick=()=>switchTab(segQuick);
-  segEdit.onclick=()=>{ switchTab(segEdit); renderAssetQuantityChart(a); };
+  segEdit.onclick=()=>switchTab(segEdit);
   segTransfer.onclick=()=>switchTab(segTransfer);
-  segHistory.onclick=()=>{ switchTab(segHistory); renderAssetHistoryChart(a); };
+  segHistory.onclick=()=>{ switchTab(segHistory); renderAssetQuantityChart(a); renderAssetHistoryChart(a); };
 
   // ── 轉出：從這個資產扣一點、轉去另一個資產加一點，兩邊金額分別手動輸入 ──
   let transferTarget = null;
