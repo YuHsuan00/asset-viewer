@@ -590,7 +590,7 @@ async function loadAssetSnapshots() {
     since.setMonth(since.getMonth() - 24);
     const sinceStr = since.toISOString().slice(0,10);
     const { data, error } = await sb.from("asset_snapshots")
-      .select("asset_id,cat,value,price,snapshot_date")
+      .select("asset_id,cat,value,qty,price,snapshot_date")
       .gte("snapshot_date", sinceStr)
       .order("snapshot_date", { ascending: true })
       .limit(20000);
@@ -599,7 +599,7 @@ async function loadAssetSnapshots() {
     const dateCatSum = {}; // { "2026-07-27": { cash: 12345, ... } }
     (data||[]).forEach(r => {
       if (!grouped[r.asset_id]) grouped[r.asset_id] = [];
-      grouped[r.asset_id].push({ t: new Date(r.snapshot_date+"T12:00:00").getTime(), v: Number(r.value), price: r.price!=null ? Number(r.price) : null });
+      grouped[r.asset_id].push({ t: new Date(r.snapshot_date+"T12:00:00").getTime(), v: Number(r.value), qty: r.qty==null?null:Number(r.qty), price: r.price!=null ? Number(r.price) : null });
       if (r.cat) {
         if (!dateCatSum[r.snapshot_date]) dateCatSum[r.snapshot_date] = {};
         dateCatSum[r.snapshot_date][r.cat] = (dateCatSum[r.snapshot_date][r.cat] || 0) + Number(r.value);
@@ -1302,6 +1302,47 @@ const ASSET_HISTORY_EPOCH = new Date(2026, 7, 25, 0, 0, 0).getTime(); // 2026/8/
 // TODO（之後資料量多了再做）：橫軸縮放/平移，參考 TradingView 那種手勢——現在 tMin/tMax 是單純
 // 「epoch 到現在」算出來的，之後要加縮放的話，改成讓使用者手勢決定一組可視範圍、覆蓋掉這裡的
 // 預設算法即可，xAt/yAt 這兩個轉換函式不用大改，主要是 tMin/tMax 這兩個值的來源要換掉。
+
+function renderAssetQuantityChart(a) {
+  const svg = document.getElementById("assetQtySvg");
+  const note = document.getElementById("assetQtyNote");
+  if (!svg || !note) return;
+  const snaps = (assetSnapshotHistory[a.id] || [])
+    .filter(p => p.qty != null && Number.isFinite(p.qty) && p.qty >= 0 && p.t >= ASSET_HISTORY_EPOCH)
+    .sort((x,y) => x.t-y.t);
+  const currentQty = a.cat === "cash" ? Number(a.balance) : Number(a.qty);
+  const fmt = n => Number(n.toPrecision(8)).toLocaleString("en-US", {maximumFractionDigits:8});
+  if (!Number.isFinite(currentQty) || currentQty < 0) {
+    svg.innerHTML = "";
+    note.textContent = "目前持有數量無效，無法繪圖。";
+    return;
+  }
+  if (!snaps.length) {
+    svg.innerHTML = "";
+    note.textContent = "尚無可用的歷史數量快照。每週快照建立後會逐步累積歷史資料。";
+    return;
+  }
+  const now = Date.now();
+  const pts = [...snaps.map(p => ({t:p.t, q:p.qty})), {t:now,q:currentQty}];
+  const W=340,H=176,L=56,R=12,T=14,B=30;
+  const first=pts[0].t, duration=Math.max(now-first,86400000);
+  const ymax=Math.max(1,...pts.map(p=>p.q))*1.08;
+  const x=t=>L+(t-first)/duration*(W-L-R);
+  const y=q=>T+(1-q/ymax)*(H-T-B);
+  const day=t=>{const d=new Date(t);return `${d.getMonth()+1}/${d.getDate()}`;};
+  let html="";
+  for (const v of [0,ymax/2,ymax]) {
+    html+=`<line x1="${L}" y1="${y(v)}" x2="${W-R}" y2="${y(v)}" stroke="#353942" stroke-width="0.7"/>`;
+    html+=`<text x="${L-5}" y="${y(v)+3}" text-anchor="end" fill="#9299a5" font-size="10">${netWorthHidden?'•••':fmt(v)}</text>`;
+  }
+  for (const t of [first,(first+now)/2,now]) html+=`<text x="${x(t)}" y="${H-7}" text-anchor="middle" fill="#9299a5" font-size="10">${day(t)}</text>`;
+  let d=`M ${x(pts[0].t)} ${y(pts[0].q)}`;
+  for(let i=1;i<pts.length;i++) d+=` H ${x(pts[i].t)} V ${y(pts[i].q)}`;
+  html+=`<path d="${d}" fill="none" stroke="#3ecf8e" stroke-width="2.5" stroke-linejoin="round"/>`;
+  pts.forEach((p,i)=>html+=`<circle cx="${x(p.t)}" cy="${y(p.q)}" r="3" fill="#3ecf8e"><title>${day(p.t)} · ${netWorthHidden?'•••':fmt(p.q)} ${i===pts.length-1?'目前':'週快照'}</title></circle>`);
+  svg.innerHTML=html;
+  note.textContent=netWorthHidden?'持有數量已隱藏':`目前 ${fmt(currentQty)} ${CATEGORIES[a.cat].unit||''}，共 ${snaps.length} 筆歷史快照。階梯轉折代表快照觀測到的變化，不一定是實際交易日期。`;
+}
 
 function renderAssetHistoryChart(a) {
   const svg = document.getElementById("assetHistSvg");
@@ -2171,6 +2212,11 @@ function openAdjust(id) {
         </div>
       </div>
       <button class="primary-btn" id="saveBtn" style="background:${a.color};color:#fff">儲存變更</button>
+      <div style="margin-top:22px;padding-top:16px;border-top:1px solid #353942">
+        <div style="font-size:14px;font-weight:700;margin-bottom:10px">歷史持有數量</div>
+        <svg id="assetQtySvg" viewBox="0 0 340 176" preserveAspectRatio="none" style="width:100%;display:block"></svg>
+        <div class="note-sm" id="assetQtyNote" style="margin-top:8px"></div>
+      </div>
     </div>
 
     <div id="paneTransfer" style="display:none">
@@ -2231,7 +2277,7 @@ function openAdjust(id) {
     });
   }
   segQuick.onclick=()=>switchTab(segQuick);
-  segEdit.onclick=()=>switchTab(segEdit);
+  segEdit.onclick=()=>{ switchTab(segEdit); renderAssetQuantityChart(a); };
   segTransfer.onclick=()=>switchTab(segTransfer);
   segHistory.onclick=()=>{ switchTab(segHistory); renderAssetHistoryChart(a); };
 
