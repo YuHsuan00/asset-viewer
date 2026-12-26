@@ -40,3 +40,20 @@ export function getSupabase(res) {
   if (!key.startsWith("sb_")) headers.Authorization = `Bearer ${key}`;
   return { SUPABASE_URL, headers };
 }
+
+// 打 Supabase REST 一律用這個，不要直接用 fetch。
+//
+// 為什麼需要重試（2026-12-26 實際發生）：用 sb_secret_ 金鑰時，Supabase 閘道會替每個請求臨時換發 JWT，
+// 偶爾因為主機之間的時鐘差被 PostgREST 以 401 / PGRST303 拒絕——同一毫秒、同一把金鑰，一個 200 一個 401。
+// 定期定額搶佔成功後，如果扣款或入帳那一步剛好被拒絕，帳就會對不起來，所以一定要重試。
+// 只重試 401：這代表請求在執行前就被擋下，資料沒有被動到，重送不會造成重複扣款。
+// 逾時或 5xx 不重試，因為無法確定資料庫是否已經執行過。
+const RETRY_DELAYS_MS = [500, 1500, 3000];
+export async function sbFetch(url, options) {
+  for (let i = 0; ; i++) {
+    const r = await fetch(url, options);
+    if (r.status !== 401 || i >= RETRY_DELAYS_MS.length) return r;
+    console.warn(`Supabase 回 401，${RETRY_DELAYS_MS[i]}ms 後重試（第 ${i + 1} 次）`);
+    await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[i]));
+  }
+}

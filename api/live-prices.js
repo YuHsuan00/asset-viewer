@@ -1,3 +1,5 @@
+import { sbFetch } from "./_server.js";
+
 // 共用模組：在 serverless 端抓「即時價」，供 weekly-snapshot.js / run-recurring.js 使用。
 //
 // 為什麼需要這支：
@@ -221,7 +223,7 @@ export async function writeBackPrices(livePrices, { supabaseUrl, headers, assetL
   let written = 0;
   await Promise.all(entries.map(async ([assetId, price]) => {
     try {
-      const r = await fetch(`${supabaseUrl}/rest/v1/assets?id=eq.${encodeURIComponent(assetId)}`, {
+      const r = await sbFetch(`${supabaseUrl}/rest/v1/assets?id=eq.${encodeURIComponent(assetId)}`, {
         method: "PATCH", headers, body: JSON.stringify({ price }),
       });
       if (r.ok) written++;

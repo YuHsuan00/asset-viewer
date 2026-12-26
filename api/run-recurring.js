@@ -14,7 +14,7 @@
 
 async function logAssetEvent(SUPABASE_URL, headers, assetId, assetName, type, { delta, valueAtTime, counterpartyId, counterpartyName }) {
   try {
-    await fetch(`${SUPABASE_URL}/rest/v1/asset_events`, {
+    await sbFetch(`${SUPABASE_URL}/rest/v1/asset_events`, {
       method: "POST", headers,
       body: JSON.stringify({
         asset_id: assetId, asset_name: assetName, type, source: "recurring", delta,
@@ -28,7 +28,7 @@ async function logAssetEvent(SUPABASE_URL, headers, assetId, assetName, type, { 
 // 需要的環境變數（SUPABASE_URL / SUPABASE_SECRET_KEY / CRON_SECRET）見 _server.js。
 
 import { fetchLivePrices, valueOfAsset, unitPriceOf, marketDateOf, getBaseUrl, writeBackPrices } from "./live-prices.js";
-import { requireCron, getSupabase } from "./_server.js";
+import { requireCron, getSupabase, sbFetch } from "./_server.js";
 
 const addIsoDays = (iso, n=1) => {
   const d = new Date(iso + "T00:00:00Z");
@@ -60,8 +60,8 @@ export default async function handler(req, res) {
 
   try {
     const [rulesRes, assetsRes] = await Promise.all([
-      fetch(`${SUPABASE_URL}/rest/v1/recurring_transfers?active=eq.true&select=*`, { headers }),
-      fetch(`${SUPABASE_URL}/rest/v1/assets?select=*`, { headers }),
+      sbFetch(`${SUPABASE_URL}/rest/v1/recurring_transfers?active=eq.true&select=*`, { headers }),
+      sbFetch(`${SUPABASE_URL}/rest/v1/assets?select=*`, { headers }),
     ]);
     if (!rulesRes.ok) throw new Error("讀取規則失敗 " + rulesRes.status);
     if (!assetsRes.ok) throw new Error("讀取資產失敗 " + assetsRes.status);
@@ -113,7 +113,7 @@ export default async function handler(req, res) {
 
         // 原子性搶佔的是「原指定買進日」，不是實際順延日。
         const claimUrl = `${SUPABASE_URL}/rest/v1/recurring_transfers?id=eq.${encodeURIComponent(rule.id)}&or=(last_run_date.is.null,last_run_date.neq.${scheduledDate})`;
-        const claimRes = await fetch(claimUrl, {
+        const claimRes = await sbFetch(claimUrl, {
           method: "PATCH", headers: { ...headers, Prefer: "return=representation" },
           body: JSON.stringify({ last_run_date: scheduledDate }),
         });
@@ -143,8 +143,8 @@ export default async function handler(req, res) {
           : { qty: +((Number(to.qty || 0) + toDelta).toFixed(8)) };
 
         await Promise.all([
-          fetch(`${SUPABASE_URL}/rest/v1/assets?id=eq.${encodeURIComponent(from.id)}`, { method:"PATCH", headers, body:JSON.stringify(fromPatch) }),
-          fetch(`${SUPABASE_URL}/rest/v1/assets?id=eq.${encodeURIComponent(to.id)}`, { method:"PATCH", headers, body:JSON.stringify(toPatch) }),
+          sbFetch(`${SUPABASE_URL}/rest/v1/assets?id=eq.${encodeURIComponent(from.id)}`, { method:"PATCH", headers, body:JSON.stringify(fromPatch) }),
+          sbFetch(`${SUPABASE_URL}/rest/v1/assets?id=eq.${encodeURIComponent(to.id)}`, { method:"PATCH", headers, body:JSON.stringify(toPatch) }),
         ]);
         Object.assign(from, fromPatch);
         Object.assign(to, toPatch);
@@ -171,11 +171,11 @@ export default async function handler(req, res) {
       });
       const netWorth = Object.values(breakdown).reduce((s, v) => s + v, 0);
       // 先試著連 breakdown 一起存，失敗（例如欄位還沒建）就退回只存總值，不讓整筆記錄消失
-      const nwRes = await fetch(`${SUPABASE_URL}/rest/v1/net_worth_history`, {
+      const nwRes = await sbFetch(`${SUPABASE_URL}/rest/v1/net_worth_history`, {
         method: "POST", headers, body: JSON.stringify({ value: netWorth, breakdown }),
       });
       if (!nwRes.ok) {
-        await fetch(`${SUPABASE_URL}/rest/v1/net_worth_history`, {
+        await sbFetch(`${SUPABASE_URL}/rest/v1/net_worth_history`, {
           method: "POST", headers, body: JSON.stringify({ value: netWorth }),
         }).catch(()=>{});
       }

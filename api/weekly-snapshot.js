@@ -15,7 +15,7 @@
 // 需要的環境變數（SUPABASE_URL / SUPABASE_SECRET_KEY / CRON_SECRET）見 _server.js。
 
 import { fetchLivePrices, valueOfAsset, getBaseUrl, writeBackPrices } from "./live-prices.js";
-import { requireCron, getSupabase } from "./_server.js";
+import { requireCron, getSupabase, sbFetch } from "./_server.js";
 
 export default async function handler(req, res) {
   if (!requireCron(req, res)) return;
@@ -30,7 +30,7 @@ export default async function handler(req, res) {
     const todayStr = tw.toISOString().slice(0, 10); // YYYY-MM-DD
 
     // 先檢查這個日期是否已經記錄過（避免 Cron 意外觸發兩次造成重複快照）
-    const checkRes = await fetch(
+    const checkRes = await sbFetch(
       `${SUPABASE_URL}/rest/v1/asset_snapshots?snapshot_date=eq.${todayStr}&select=id&limit=1`,
       { headers }
     );
@@ -42,7 +42,7 @@ export default async function handler(req, res) {
     }
 
     const assetsUrl = `${SUPABASE_URL}/rest/v1/assets?select=*`;
-    const assetsRes = await fetch(assetsUrl, { headers });
+    const assetsRes = await sbFetch(assetsUrl, { headers });
     if (!assetsRes.ok) {
       // 診斷用：把實際打的網址（開頭部分，網址本身不是密鑰不用遮）跟 Supabase 回傳的錯誤內容都帶出來，
       // 不用再用猜的——404 幾乎都是 SUPABASE_URL 這個環境變數本身有問題（打錯、多斜線、多空白等）
@@ -73,7 +73,7 @@ export default async function handler(req, res) {
     }));
 
     if (rows.length) {
-      const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/asset_snapshots`, {
+      const insertRes = await sbFetch(`${SUPABASE_URL}/rest/v1/asset_snapshots`, {
         method: "POST", headers, body: JSON.stringify(rows),
       });
       if (!insertRes.ok) throw new Error("寫入快照失敗 " + insertRes.status);
@@ -86,7 +86,7 @@ export default async function handler(req, res) {
       breakdown[cat] = assetList.filter(a => a.cat === cat).reduce((s,a) => s + valueOfAsset(a, livePrices), 0);
     });
     const totalValue = Object.values(breakdown).reduce((s,v) => s+v, 0);
-    const nwRes = await fetch(`${SUPABASE_URL}/rest/v1/net_worth_history`, {
+    const nwRes = await sbFetch(`${SUPABASE_URL}/rest/v1/net_worth_history`, {
       method: "POST", headers, body: JSON.stringify({ value: totalValue, breakdown }),
     });
     if (!nwRes.ok) console.warn("補記分類明細快照失敗（不影響資產快照本身）:", nwRes.status);
