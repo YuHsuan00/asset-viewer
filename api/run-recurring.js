@@ -25,11 +25,10 @@ async function logAssetEvent(SUPABASE_URL, headers, assetId, assetName, type, { 
 }
 
 //
-// 需要在 Vercel 專案設定 → Environment Variables 加兩個變數（跟 index.html 裡用的是同一組）：
-//   SUPABASE_URL      例：https://xxxxx.supabase.co
-//   SUPABASE_ANON_KEY 例：eyJhbGci....
+// 需要的環境變數（SUPABASE_URL / SUPABASE_SECRET_KEY / CRON_SECRET）見 _server.js。
 
 import { fetchLivePrices, valueOfAsset, unitPriceOf, marketDateOf, getBaseUrl, writeBackPrices } from "./live-prices.js";
+import { requireCron, getSupabase } from "./_server.js";
 
 const addIsoDays = (iso, n=1) => {
   const d = new Date(iso + "T00:00:00Z");
@@ -54,18 +53,10 @@ function pendingScheduledDates(rule, todayStr) {
 }
 
 export default async function handler(req, res) {
-  // trim() 防呆：跟 weekly-snapshot.js 一致，避免環境變數夾帶空白/換行或結尾斜線造成 404
-  const SUPABASE_URL = (process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
-  const SUPABASE_ANON_KEY = (process.env.SUPABASE_ANON_KEY || "").trim();
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-    return res.status(500).json({ error: "缺少環境變數 SUPABASE_URL / SUPABASE_ANON_KEY" });
-  }
-
-  const headers = {
-    apikey: SUPABASE_ANON_KEY,
-    Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-    "Content-Type": "application/json",
-  };
+  if (!requireCron(req, res)) return;
+  const supabase = getSupabase(res);
+  if (!supabase) return;
+  const { SUPABASE_URL, headers } = supabase;
 
   try {
     const [rulesRes, assetsRes] = await Promise.all([

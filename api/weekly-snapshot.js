@@ -12,26 +12,16 @@
 // 圖表上個別資產（比特幣、0050、GOOG…）的走勢線會完全不動，看起來像壞掉。
 // 現在改成：先抓即時價 → 用即時價算 value → 順手把即時價寫回 assets.price。
 //
-// 需要在 Vercel 專案設定 → Environment Variables 加兩個變數（跟其他 API 共用同一組）：
-//   SUPABASE_URL      例：https://xxxxx.supabase.co
-//   SUPABASE_ANON_KEY 例：eyJhbGci....
+// 需要的環境變數（SUPABASE_URL / SUPABASE_SECRET_KEY / CRON_SECRET）見 _server.js。
 
 import { fetchLivePrices, valueOfAsset, getBaseUrl, writeBackPrices } from "./live-prices.js";
+import { requireCron, getSupabase } from "./_server.js";
 
 export default async function handler(req, res) {
-  // trim() 防呆：環境變數複製貼上很容易不小心夾帶結尾換行或空白字元，
-  // 直接接在網址後面會讓路徑變得不對、回傳 404——這裡先自動去除，多一層保險
-  const SUPABASE_URL = (process.env.SUPABASE_URL || "").trim().replace(/\/+$/, ""); // 順便去掉結尾多餘的斜線
-  const SUPABASE_ANON_KEY = (process.env.SUPABASE_ANON_KEY || "").trim();
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-    return res.status(500).json({ error: "缺少環境變數 SUPABASE_URL / SUPABASE_ANON_KEY" });
-  }
-
-  const headers = {
-    apikey: SUPABASE_ANON_KEY,
-    Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-    "Content-Type": "application/json",
-  };
+  if (!requireCron(req, res)) return;
+  const supabase = getSupabase(res);
+  if (!supabase) return;
+  const { SUPABASE_URL, headers } = supabase;
 
   try {
     // 用台灣時區(UTC+8)判斷「這週的週五日期」，當作這批快照的識別用日期，避免重複執行時重複記錄
