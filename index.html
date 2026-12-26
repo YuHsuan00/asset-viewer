@@ -53,6 +53,26 @@
   #fundingAlertClose { border: none; background: transparent; color: #8f7565; font-size: 20px; line-height: 18px; padding: 0 1px 4px 6px; cursor: pointer; }
   @keyframes alertDrop { from { opacity:0; transform:translateY(-8px); } to { opacity:1; transform:translateY(0); } }
 
+  /* ── 登入／雲端載入失敗畫面：蓋住整個 App ── */
+  #authGate {
+    position: fixed; inset: 0; z-index: 9999; background: #0b0c10;
+    display: none; align-items: center; justify-content: center; padding: 24px;
+  }
+  #authGate.show { display: flex; }
+  #authForm { width: 100%; max-width: 320px; }
+  #authForm h1 { font-size: 24px; font-weight: 750; margin-bottom: 20px; }
+  #authForm label { display: block; font-size: 13px; color: #9aa0ab; margin: 14px 0 6px; }
+  #authForm input {
+    width: 100%; padding: 13px 14px; font-size: 16px; color: #e8eaed;
+    background: #16181f; border: 1px solid #2a2d37; border-radius: 12px;
+  }
+  #authSubmit {
+    width: 100%; margin-top: 22px; padding: 14px; font-size: 16px; font-weight: 700;
+    color: #fff; background: #2e74e5; border: none; border-radius: 12px; cursor: pointer;
+  }
+  #authSubmit:disabled { opacity: .55; }
+  #authMsg { min-height: 20px; margin-top: 14px; font-size: 13px; line-height: 1.55; color: #e8804a; }
+
   /* ── 右滑出現的第二頁：資產分類圓餅圖（從左邊滑入，跟往右滑的手勢方向一致） ── */
   #riskPage {
     position: fixed; inset: 0; z-index: 60; background: #0b0c10;
@@ -254,6 +274,19 @@
 </style>
 </head>
 <body>
+<div id="authGate">
+  <form id="authForm">
+    <h1>Asselas</h1>
+    <div id="authFields">
+      <label for="authEmail">Email</label>
+      <input id="authEmail" type="email" autocomplete="username" autocapitalize="none" required>
+      <label for="authPassword">密碼</label>
+      <input id="authPassword" type="password" autocomplete="current-password" required>
+    </div>
+    <button id="authSubmit" type="submit">登入</button>
+    <div id="authMsg" role="alert"></div>
+  </form>
+</div>
 <div id="app">
   <div id="fundingAlert" role="alert" aria-live="polite">
     <div class="funding-alert-icon">⚠</div>
@@ -456,6 +489,55 @@ function initSupabase() {
   catch(e) { console.warn("Supabase 初始化失敗:", e.message); }
 }
 
+// ── 登入 ──
+// 資料表的 RLS 只允許擁有者帳號存取，所以讀寫雲端之前一定要先登入。
+// 登入狀態由 supabase-js 存在這台裝置並自動更新，正常情況只需要登入一次。
+function hideAuthGate() { document.getElementById("authGate").classList.remove("show"); }
+
+// 沒有登入就停在登入畫面，直到登入成功才 resolve
+async function requireLogin() {
+  const { data, error } = await sb.auth.getSession();
+  if (!data?.session) {
+    const form = document.getElementById("authForm"), msg = document.getElementById("authMsg");
+    const btn = document.getElementById("authSubmit"), pw = document.getElementById("authPassword");
+    msg.textContent = error ? "無法確認登入狀態，請檢查網路後重新登入。" : "";
+    document.getElementById("authGate").classList.add("show");
+    await new Promise(resolve => {
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        btn.disabled = true; btn.textContent = "登入中…"; msg.textContent = "";
+        let err = null;
+        try {
+          ({ error: err } = await sb.auth.signInWithPassword({
+            email: document.getElementById("authEmail").value.trim(), password: pw.value,
+          }));
+        } catch(e2) { err = e2; }
+        btn.disabled = false; btn.textContent = "登入";
+        if (err) {
+          msg.textContent = err.code === "invalid_credentials" ? "Email 或密碼不正確。" : `登入失敗：${err.message}`;
+          return;
+        }
+        pw.value = "";
+        resolve();
+      };
+    });
+    hideAuthGate();
+  }
+  // 登入失效（例如在後台被登出）就回到登入畫面，不要拿著讀不到資料的畫面繼續操作
+  sb.auth.onAuthStateChange((event) => { if (event === "SIGNED_OUT") location.reload(); });
+}
+
+// 雲端資產讀不到時擋住整個 App。
+// 不能像以前一樣退回範例資產繼續跑：後面的淨值／週快照補記會把範例數字寫進真正的歷史紀錄。
+function showCloudBlocked(reason) {
+  document.getElementById("authFields").style.display = "none";
+  document.getElementById("authMsg").textContent = reason;
+  const btn = document.getElementById("authSubmit");
+  btn.textContent = "重新載入";
+  document.getElementById("authForm").onsubmit = (e) => { e.preventDefault(); location.reload(); };
+  document.getElementById("authGate").classList.add("show");
+}
+
 // 從雲端載入資產（若有）
 async function loadFromCloud() {
   if (!cloudOn()) return false;
@@ -472,9 +554,8 @@ async function loadFromCloud() {
                            : { qty: Number(r.qty)||0, price: Number(r.price)||0, symbol: r.symbol||"" })
       }));
     } else {
-      // 雲端是空的（第一次啟用同步）：把目前本機的資產「種」進雲端，
-      // 避免之後任何一筆變動只存單一資產、其餘資產從沒上雲、被誤判成「只剩一筆」。
-      for (const a of assets) { await saveAssetToCloud(a); }
+      // RLS 擋下讀取時回傳的是「空清單」而不是錯誤，所以空的不能當成「第一次啟用」去種範例資產
+      return "empty";
     }
     return true;
   } catch(e) { console.warn("雲端載入失敗:", e.message); return false; }
@@ -3361,8 +3442,15 @@ async function boot() {
   try {
     initSupabase();
     if (cloudOn()) {
+      await requireLogin();
       if(status) status.textContent="從雲端載入中…";
-      await withTimeout(loadFromCloud(), 15000, "資產載入");
+      const loaded = await withTimeout(loadFromCloud(), 15000, "資產載入");
+      if (loaded !== true) {
+        showCloudBlocked(loaded === "empty"
+          ? "已登入，但讀不到任何資產。可能是登入了別的帳號，或資料庫的 RLS 規則沒有對應到這個帳號。"
+          : "雲端資產載入失敗，請檢查網路後重新載入。");
+        return;
+      }
       await withTimeout(loadCategoryLayouts(), 15000, "版面載入");
       await withTimeout(loadRecurringRules(), 15000, "定期定額載入");
       await withTimeout(runDueRecurringRules(), 15000, "定期定額補執行");
